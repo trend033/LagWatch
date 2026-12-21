@@ -2,6 +2,8 @@
 
 LagWatch 是一个 macOS 菜单栏工具，用来查看 CPU、GPU 和内存压力，找出持续占用资源的程序。
 
+![LagWatch 面板显示 CPU、GPU 和内存压力趋势，以及推荐清理的进程](docs/lagwatch.png)
+
 ## 构建与启动
 
 需要 Apple 芯片的 Mac、macOS 14 或更高版本，以及包含 Swift 编译器和 macOS SDK 的 Xcode。在项目目录运行以下命令。
