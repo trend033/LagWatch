@@ -8,7 +8,6 @@ struct Snapshot {
     var findings: [Finding] = []
     var last: Finding?
     var history: [[Double]] = [[], [], []]
-    var metric: Metric { findings.first?.metric ?? .cpu }
 }
 
 final class Monitor: ObservableObject {
@@ -98,7 +97,7 @@ struct Sparkline: View {
 
 struct Panel: View {
     @ObservedObject var monitor: Monitor
-    @State private var sort: Metric?
+    @State private var sort: Metric? // nil sorts by combined impact.
     @State private var query = ""
     @State private var selection: Program?
     @State private var showCleanup = true
@@ -111,38 +110,26 @@ struct Panel: View {
     @State private var hoverSnapshot: Snapshot?
     private var state: Snapshot { monitor.state }
     private var ranking: Snapshot { hoverSnapshot ?? state }
-    private var metric: Metric { sort ?? ranking.metric }
     private var selected: Program? { state.groups.first { $0.id == selection?.id } }
     private let colors: [Color] = [.blue, .teal, .indigo]
 
-    private func chooseMetric(_ key: Metric) {
+    private func taskPrecedes(_ a: Task, _ b: Task) -> Bool {
+        let left = sort?.value(a) ?? a.impact
+        let right = sort?.value(b) ?? b.impact
+        return left == right ? a.pid < b.pid : left > right
+    }
+
+    private func chooseMetric(_ key: Metric?) {
         sort = key
         if selection == nil { showCleanup = false }
         hoverSnapshot = nil
-        if let selected, let group = state.groups.first(where: { $0.id == selected.id }) {
-            pinnedTaskOrder = group.tasks.sorted {
-                let left = key.value($0)
-                let right = key.value($1)
-                return left == right ? $0.pid < $1.pid : left > right
-            }.map(\.id)
-        }
-    }
-
-    private func resetSort() {
-        sort = nil
-        hoverSnapshot = nil
-        if let selected, let group = state.groups.first(where: { $0.id == selected.id }) {
-            let key = state.metric
-            pinnedTaskOrder = group.tasks.sorted {
-                let left = key.value($0)
-                let right = key.value($1)
-                return left == right ? $0.pid < $1.pid : left > right
-            }.map(\.id)
+        if let selected {
+            pinnedTaskOrder = selected.tasks.sorted(by: taskPrecedes).map(\.id)
         }
     }
 
     private var visible: [Program] {
-        let key = metric
+        let key = sort
         let term = query.trimmingCharacters(in: .whitespaces)
         return ranking.groups.filter { program in
             term.isEmpty || program.name.localizedCaseInsensitiveContains(term) ||
@@ -150,7 +137,8 @@ struct Panel: View {
                 $0.name.localizedCaseInsensitiveContains(term) || String($0.pid) == term
             }
         }.sorted { a, b in
-            let x = a.value(key), y = b.value(key)
+            let x = key.map { a.value($0) } ?? a.impact
+            let y = key.map { b.value($0) } ?? b.impact
             return x == y ? a.id < b.id : x > y
         }
     }
@@ -200,29 +188,38 @@ struct Panel: View {
         }
     }
 
-    private func cells(_ cpu: Double, _ gpu: Double, _ memory: Double) -> some View {
+    private func cells(_ impact: Double, _ cpu: Double, _ gpu: Double, _ memory: Double) -> some View {
         HStack(spacing: 5) {
+            Text(impact > 0 && impact < 0.1 ? "<0.1" : String(format: "%.1f", impact))
+                .foregroundStyle(sort == nil ? Color.primary : Color.secondary)
+                .frame(width: 60, alignment: .trailing)
             ForEach(Metric.allCases, id: \.self) { key in
                 let value = key == .cpu ? cpu : (key == .gpu ? gpu : memory)
                 let missing = (key == .gpu && !state.reading.measuredGPU) || (key == .cpu && !state.reading.ready) || (key == .memory && memory == 0)
                 Text(missing ? "—" : key.format(value))
-                    .foregroundStyle(key == metric ? Color.primary : Color.secondary)
-                    .frame(width: 60, alignment: .trailing)
+                    .foregroundStyle(key == sort ? Color.primary : Color.secondary)
+                    .frame(width: key == .cpu ? 48 : 60, alignment: .trailing)
             }
         }.font(.system(size: 12, design: .rounded)).monospacedDigit()
+    }
+
+    private func sortButton(_ title: String, key: Metric?) -> some View {
+        Button { chooseMetric(key) } label: {
+            HStack(spacing: 2) {
+                if key == sort { Image(systemName: "chevron.down").font(.system(size: 9)) }
+                Text(title)
+            }.frame(width: key == .cpu ? 48 : 60, alignment: .trailing).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(key == sort ? Color.accentColor : Color.secondary)
     }
 
     private var columns: some View {
         HStack(spacing: 5) {
             Text(selection == nil ? "应用与进程" : "进程 / PID")
             Spacer()
+            sortButton("卡顿影响", key: nil)
+                .help("根据近期 CPU、GPU、内存占用和系统压力估算。分数越高，影响可能越大。")
             ForEach(Metric.allCases, id: \.self) { key in
-                Button { chooseMetric(key) } label: {
-                    HStack(spacing: 2) {
-                        if key == metric { Image(systemName: "chevron.down").font(.system(size: 9)) }
-                        Text(key == .gpu ? "GPU 占比" : key.rawValue)
-                    }.frame(width: 60, alignment: .trailing)
-                }.buttonStyle(.plain).foregroundStyle(key == metric ? Color.accentColor : Color.secondary)
+                sortButton(key == .gpu ? "GPU 占比" : key.rawValue, key: key)
             }
             Color.clear.frame(width: 50, height: 1)
         }.font(.caption).foregroundStyle(.secondary).padding(.leading, 6).padding(.trailing, 20)
@@ -254,12 +251,7 @@ struct Panel: View {
 
     private func openGroup(_ group: Program) {
         feedback = ""
-        if sort == nil { sort = metric }
-        pinnedTaskOrder = group.tasks.sorted {
-            let left = metric.value($0)
-            let right = metric.value($1)
-            return left == right ? $0.pid < $1.pid : left > right
-        }.map(\.id)
+        pinnedTaskOrder = group.tasks.sorted(by: taskPrecedes).map(\.id)
         selection = group
     }
 
@@ -271,10 +263,10 @@ struct Panel: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(group.name).fontWeight(.medium).lineLimit(1)
                         Text(verbatim: group.root.map { "PID \($0.pid)  ·  \(group.tasks.count) 个进程" } ?? "\(group.tasks.count) 个进程")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
                     }
                     Spacer(minLength: 1)
-                    cells(group.cpu, group.gpu, group.memory)
+                    cells(group.impact, group.cpu, group.gpu, group.memory)
                 }.frame(height: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).help(group.name)
             stopButton(group.tasks.first { $0.id == group.root }, device: group.device)
@@ -290,7 +282,7 @@ struct Panel: View {
                     .font(.caption).foregroundStyle(.secondary)
             }.help(task.path)
             Spacer(minLength: 1)
-            cells(task.cpu, task.gpu, task.memory)
+            cells(task.impact, task.cpu, task.gpu, task.memory)
             stopButton(task)
         }.padding(.leading, 6).padding(.trailing, 20).frame(height: 44)
             .overlay(alignment: .bottom) { Divider() }
@@ -362,7 +354,8 @@ struct Panel: View {
                 Text("推荐清理 (\(ranking.recommendations.count))").tag(true)
                 Text("全部进程").tag(false)
             }.pickerStyle(.segmented).labelsHidden()
-                .onChange(of: showCleanup) { _, _ in
+                .onChange(of: showCleanup) { _, cleanup in
+                    if cleanup { sort = nil }
                     hoverSnapshot = nil
                     feedback = ""
                 }
@@ -371,7 +364,6 @@ struct Panel: View {
             HStack {
                 TextField("搜索程序或 PID", text: $query).textFieldStyle(.roundedBorder)
                 if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).help("清空搜索") }
-                Button("自动排序") { resetSort() }.disabled(sort == nil)
             }.frame(height: 26)
         }
         if showCleanup && selection == nil {
@@ -384,14 +376,13 @@ struct Panel: View {
             LazyVStack(spacing: 0) {
                 if selection != nil {
                     if let group = ranking.groups.first(where: { $0.id == selection?.id }) {
-                        let key = metric
                         let rank = Dictionary(uniqueKeysWithValues: pinnedTaskOrder.enumerated().map { ($1, $0) })
                         let rows = group.tasks.sorted { a, b in
                             let left = rank[a.id] ?? Int.max
                             let right = rank[b.id] ?? Int.max
                             if left != right { return left < right }
                             if a.id == group.root || b.id == group.root { return a.id == group.root && a.id != b.id }
-                            return key.value(a) == key.value(b) ? a.pid < b.pid : key.value(a) > key.value(b)
+                            return taskPrecedes(a, b)
                         }
                         ForEach(rows) { task in
                             if let live = state.reading.tasks[task.pid], live.id == task.id {

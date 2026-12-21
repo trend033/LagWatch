@@ -16,6 +16,7 @@ struct Task: Identifiable {
     let memory: Double
     var cpu = 0.0
     var gpu = 0.0
+    var impact = 0.0
     var pid: pid_t { id.pid }
 
     static func read(_ pid: pid_t, previous: Task? = nil) -> Task? {
@@ -129,6 +130,7 @@ final class Sampler {
         let active = Double(sys.user &- oldSystem.user) + Double(sys.system &- oldSystem.system) + Double(sys.nice &- oldSystem.nice)
         let ticks = active + Double(sys.idle &- oldSystem.idle)
         let cpu = ready && ticks > 0 ? active * 100 / ticks : 0
+        let weights = ImpactWeights(cpuLoad: cpu, gpuLoad: graphics.load, pressure: sys.pressure)
         var tasks: [pid_t: Task] = [:]
         let capacity = max(2048, Int(proc_listallpids(nil, 0)) + 256)
         var pids = [pid_t](repeating: 0, count: capacity)
@@ -140,13 +142,16 @@ final class Sampler {
                 task.cpu = Double(task.total - old.total) * tickNS / (elapsed * 10_000_000)
                 task.gpu = shares[pid] ?? 0
             }
+            task.impact = weights.score(task, previous: ready ? old : nil)
             tasks[pid] = task
         }
         // IORegistry also reports GPU clients whose task counters require privileges.
         for (pid, share) in shares where tasks[pid] == nil {
-            tasks[pid] = Task(id: Identity(pid: pid, started: 0), parent: 0, owner: .max,
-                              path: "", name: graphics.names[pid] ?? "PID \(pid)", total: 0,
-                              memory: 0, gpu: share)
+            var task = Task(id: Identity(pid: pid, started: 0), parent: 0, owner: .max,
+                            path: "", name: graphics.names[pid] ?? "PID \(pid)", total: 0,
+                            memory: 0, gpu: share)
+            task.impact = weights.score(task, previous: nil)
+            tasks[pid] = task
         }
         timestamp = now
         oldTasks = tasks

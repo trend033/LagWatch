@@ -1,5 +1,30 @@
 import Foundation
 
+struct ImpactWeights {
+    private let cpu: Double
+    private let gpu: Double
+    private let memory: Double
+
+    init(cpuLoad: Double, gpuLoad: Double?, pressure: Int32) {
+        let cores = Double(ProcessInfo.processInfo.activeProcessorCount)
+        let ram = Double(ProcessInfo.processInfo.physicalMemory) / 1073741824
+        let cpuBusy = min(1, max(0, cpuLoad / 100))
+        let gpuBusy = min(1, max(0, (gpuLoad ?? 0) / 100))
+        // CPU is reported per core. GPU shares divide only the measured busy time.
+        cpu = (0.15 + 0.85 * cpuBusy * cpuBusy) / cores
+        gpu = gpuBusy * (0.15 + 0.85 * gpuBusy * gpuBusy)
+        let memoryWeight = pressure >= 4 ? 1.0 : (pressure >= 2 ? 0.75 : 0.08)
+        memory = 100 * memoryWeight / ram
+    }
+
+    func score(_ task: Task, previous: Task?) -> Double {
+        let current = task.cpu * cpu + task.gpu * gpu + task.memory * memory
+        guard let previous, previous.id == task.id else { return current }
+        // Smooth three-second samples so sustained load outranks a short spike.
+        return previous.impact * 0.6 + current * 0.4
+    }
+}
+
 enum Metric: String, CaseIterable {
     case cpu = "CPU", gpu = "GPU", memory = "内存"
     func value(_ task: Task) -> Double {
@@ -58,7 +83,7 @@ struct Program: Identifiable {
     let root: Identity?
     var device: SimulatorDevice?
     var tasks: [Task] = []
-    var cpu = 0.0, gpu = 0.0, memory = 0.0
+    var cpu = 0.0, gpu = 0.0, memory = 0.0, impact = 0.0
     func value(_ metric: Metric) -> Double {
         switch metric {
         case .cpu: return cpu
@@ -71,6 +96,7 @@ struct Program: Identifiable {
         cpu += task.cpu
         gpu += task.gpu
         memory += task.memory
+        impact += task.impact
     }
 }
 
