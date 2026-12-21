@@ -1,0 +1,13 @@
+.DS_Store
+.build/
+build/
+*.app/
+*.dSYM/
+*.log
+.env
+.env.*
+*.p12
+*.pem
+*.key
+*.p8
+*.provisionprofile
