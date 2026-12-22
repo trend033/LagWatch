@@ -96,6 +96,7 @@ struct Reading {
     var used = 0.0
     var swap = 0.0
     var diskAvailableBytes: Int?
+    var diskTotalBytes: Int?
     var pressure: Int32 = -1
     var measuredGPU = false
     var tasks: [pid_t: Task] = [:]
@@ -126,7 +127,7 @@ final class Sampler {
         let elapsed = now - timestamp
         let sys = readSystem()
         let startupVolume = URL(fileURLWithPath: "/")
-        let diskAvailable = try? startupVolume.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+        let disk = try? startupVolume.resourceValues(forKeys: [.volumeAvailableCapacityKey, .volumeTotalCapacityKey])
         let graphics = Graphics()
         let ready = oldGPU != nil && elapsed > 0 && elapsed < 15
         let shares = ready ? graphics.shares(since: oldGPU!) : [:]
@@ -161,7 +162,8 @@ final class Sampler {
         oldSystem = sys
         oldGPU = graphics
         return Reading(cpu: cpu, gpu: graphics.load, used: Double(sys.used) / 1073741824,
-                       swap: Double(sys.swap) / 1073741824, diskAvailableBytes: diskAvailable,
+                       swap: Double(sys.swap) / 1073741824, diskAvailableBytes: disk?.volumeAvailableCapacity,
+                       diskTotalBytes: disk?.volumeTotalCapacity,
                        pressure: sys.pressure,
                        measuredGPU: !shares.isEmpty, tasks: tasks, ready: ready)
     }

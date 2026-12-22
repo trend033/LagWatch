@@ -424,6 +424,14 @@ struct Panel: View {
         } catch { feedback = error.localizedDescription }
     }
 
+    private var diskSpace: String {
+        guard let bytes = state.reading.diskAvailableBytes else { return "—" }
+        let free = Int64(bytes).formatted(.byteCount(style: .file))
+        guard let total = state.reading.diskTotalBytes, total > 0 else { return free }
+        let fraction = Double(bytes) / Double(total)
+        return "\(free)（\(fraction.formatted(.percent.precision(.fractionLength(1))))）"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -432,8 +440,7 @@ struct Panel: View {
                 HStack(spacing: 10) {
                     Text("内存已用 \(Metric.memory.format(state.reading.used))")
                     Text("交换 \(Metric.memory.format(state.reading.swap))")
-                    let free = state.reading.diskAvailableBytes.map { Int64($0).formatted(.byteCount(style: .file)) }
-                    Text("硬盘剩余 \(free ?? "—")").help("系统盘当前可用空间")
+                    Text("硬盘剩余 \(diskSpace)").help("系统盘当前可用空间及其占总容量的比例")
                 }.font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     .lineLimit(1).minimumScaleFactor(0.85)
                 Button { NSApp.terminate(nil) } label: {
