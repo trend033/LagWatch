@@ -429,8 +429,13 @@ struct Panel: View {
             HStack {
                 Label("LagWatch", systemImage: "waveform.path.ecg").font(.headline)
                 Spacer()
-                Text("已用 \(Metric.memory.format(state.reading.used))   交换 \(Metric.memory.format(state.reading.swap))")
-                    .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Text("内存已用 \(Metric.memory.format(state.reading.used))")
+                    Text("交换 \(Metric.memory.format(state.reading.swap))")
+                    let free = state.reading.diskAvailableBytes.map { Int64($0).formatted(.byteCount(style: .file)) }
+                    Text("硬盘剩余 \(free ?? "—")").help("系统盘当前可用空间")
+                }.font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.85)
                 Button { NSApp.terminate(nil) } label: {
                     Label("退出", systemImage: "power")
                 }.buttonStyle(.borderless).help("退出 LagWatch")
